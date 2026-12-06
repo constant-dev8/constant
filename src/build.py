@@ -18,4 +18,4 @@ for p in ("prototype/index.html", "app/dist/index.html"):
     os.makedirs(os.path.join(root, os.path.dirname(p)), exist_ok=True)
     with open(os.path.join(root, p), "w", encoding="utf-8") as f:
         f.write(out)
-print("собрано:", len(out), "байт")
+        print("built:", len(out), "bytes")
