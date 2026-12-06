@@ -1,0 +1,71 @@
+name: Сборка установщика (Windows)
+
+# Запускается вручную (Actions -> Run workflow) и при создании тега вида v1.0.0.
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write        # нужно, чтобы прикрепить файлы к релизу
+  id-token: write        # для подтверждения происхождения сборки (attestation)
+  attestations: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Кэш Rust
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app/src-tauri
+
+      - name: Собрать index.html из исходников
+        run: python src/build.py
+
+      - name: Установка зависимостей
+        working-directory: app
+        run: npm install
+
+      - name: Сборка установщика
+        working-directory: app
+        run: npx tauri build
+
+      - name: Контрольная сумма SHA-256
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem app/src-tauri/target/release/bundle/nsis/*-setup.exe | Select-Object -First 1
+          Copy-Item $exe.FullName .
+          $hash = (Get-FileHash $exe.FullName -Algorithm SHA256).Hash.ToLower()
+          "$hash  $($exe.Name)" | Out-File -Encoding ascii "$($exe.Name).sha256"
+          "SHA-256: $hash" | Tee-Object -Append $env:GITHUB_STEP_SUMMARY
+
+      - name: Подтверждение происхождения сборки (attestation)
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: "*-setup.exe"
+
+      - name: Сохранить результат сборки
+        uses: actions/upload-artifact@v4
+        with:
+          name: constant-windows-installer
+          path: |
+            *-setup.exe
+            *-setup.exe.sha256
+
+      - name: Прикрепить к релизу (только для тегов)
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${{ github.ref_name }}" --title "Constant ${{ github.ref_name }}" --generate-notes *-setup.exe *-setup.exe.sha256 || \
+          gh release upload "${{ github.ref_name }}" *-setup.exe *-setup.exe.sha256 --clobber
